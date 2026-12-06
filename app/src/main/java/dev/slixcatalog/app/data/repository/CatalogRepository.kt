@@ -125,13 +125,13 @@ class CatalogRepository(
         // Re-attempt auto-matching for unmatched custom items now that metadata is fresh
         val customItems = db.customDao().getAllCustom()
         if (customItems.isNotEmpty()) {
+            val metadataIndex = TonieMatcher.buildIndex(payload.metadata)
             val updatedCustom = customItems.map { item ->
                 if (item.autoMatchedModel == null) {
-                    val match = TonieMatcher.autoMatch(
+                    val match = metadataIndex.autoMatch(
                         languageFolder = settings.defaultLanguage,
                         seriesPath = null,
                         fileName = item.originalFileName,
-                        metadata = payload.metadata,
                     )
                     if (match != null) {
                         item.copy(
@@ -167,6 +167,7 @@ class CatalogRepository(
 
     suspend fun importCustomFiles(uris: List<Uri>): CustomImportSummary = withContext(Dispatchers.IO) {
         val metadata = db.metadataDao().getAllMetadata().map { it.toRecord() }
+        val metadataIndex = TonieMatcher.buildIndex(metadata)
         val defaultLang = prefs.settingsFlow.first().defaultLanguage
         var imported = 0
         var skipped = 0
@@ -188,11 +189,10 @@ class CatalogRepository(
                 continue
             }
 
-            val auto = TonieMatcher.autoMatch(
+            val auto = metadataIndex.autoMatch(
                 languageFolder = defaultLang,
                 seriesPath = null,
                 fileName = fileName,
-                metadata = metadata,
             )
 
             db.customDao().upsertCustom(

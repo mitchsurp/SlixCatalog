@@ -62,18 +62,24 @@ class CatalogSyncManager(
         onStatus("Downloading .nfc repository archive...")
         val rawEntries = downloadAndExtractRepoZip(candidateUrls, onStatus)
 
-        onStatus("Matching ${rawEntries.first.size} figurines...")
+        onStatus("Indexing ${metadata.size} metadata records...")
+        val metadataIndex = TonieMatcher.buildIndex(metadata)
+
+        val totalRaw = rawEntries.first.size
+        onStatus("Matching 0 / $totalRaw figurines...")
         val languages = rawEntries.first.map { it.language }.distinct().sorted()
         var matchedCount = 0
 
-        val synced = rawEntries.first.map { raw ->
-            val match = TonieMatcher.autoMatch(
+        val synced = rawEntries.first.mapIndexed { idx, raw ->
+            val match = metadataIndex.autoMatch(
                 languageFolder = raw.language,
                 seriesPath = raw.seriesPath,
                 fileName = raw.fileName,
-                metadata = metadata,
             )
             if (match != null) matchedCount++
+            if ((idx + 1) % 100 == 0 || idx + 1 == totalRaw) {
+                onStatus("Matching ${idx + 1} / $totalRaw figurines...")
+            }
             SyncedNfcEntry(
                 repoPath = raw.repoPath,
                 language = raw.language,

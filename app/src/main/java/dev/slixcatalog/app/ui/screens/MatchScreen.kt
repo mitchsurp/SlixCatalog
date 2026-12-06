@@ -91,11 +91,14 @@ fun MatchScreen(
     }
     var showCustomDialog by remember { mutableStateOf(false) }
 
-    val candidates = remember(query, languagePrefix, metadataRecords) {
-        TonieMatcher.searchCandidates(
+    val metadataIndex = remember(metadataRecords) {
+        TonieMatcher.buildIndex(metadataRecords)
+    }
+
+    val candidates = remember(query, languagePrefix, metadataIndex) {
+        metadataIndex.searchCandidates(
             query = query,
             languagePrefix = languagePrefix,
-            metadata = metadataRecords,
             limit = 60,
         )
     }
