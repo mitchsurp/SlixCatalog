@@ -48,14 +48,19 @@ class CatalogSyncManager(
         onStatus: (String) -> Unit = {},
     ): SyncPayload = withContext(Dispatchers.IO) {
         val cleanRepo = repoOwnerAndName.trim().removePrefix("https://github.com/").trim('/')
-        val cleanBranch = branch.trim().ifEmpty { "main" }
-        val zipUrl = "https://github.com/$cleanRepo/archive/refs/heads/$cleanBranch.zip"
+        val cleanBranch = branch.trim()
+        val candidateUrls = buildList {
+            if (cleanBranch.isNotEmpty() && !cleanBranch.equals("HEAD", ignoreCase = true)) {
+                add("https://github.com/$cleanRepo/archive/refs/heads/$cleanBranch.zip")
+            }
+            add("https://github.com/$cleanRepo/archive/HEAD.zip")
+        }
 
         onStatus("Downloading artwork & metadata database...")
         val metadata = downloadToniesJson(toniesJsonUrl)
 
         onStatus("Downloading .nfc repository archive...")
-        val rawEntries = downloadAndExtractRepoZip(zipUrl, onStatus)
+        val rawEntries = downloadAndExtractRepoZip(candidateUrls, onStatus)
 
         onStatus("Matching ${rawEntries.first.size} figurines...")
         val languages = rawEntries.first.map { it.language }.distinct().sorted()
@@ -139,26 +144,41 @@ class CatalogSyncManager(
     )
 
     private fun downloadAndExtractRepoZip(
-        zipUrl: String,
+        candidateUrls: List<String>,
         onStatus: (String) -> Unit,
     ): Pair<List<RawZipNfc>, Int> {
-        val req = Request.Builder()
-            .url(zipUrl)
-            .header("User-Agent", "SlixCatalog-Android")
-            .build()
+        var lastCode = 0
+        for ((index, zipUrl) in candidateUrls.withIndex()) {
+            val req = Request.Builder()
+                .url(zipUrl)
+                .header("User-Agent", "SlixCatalog-Android")
+                .build()
 
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.code == 404 && index < candidateUrls.lastIndex) {
+                    lastCode = resp.code
+                    return@use
+                }
+                if (!resp.isSuccessful) {
+                    throw IOException("Failed to download repository archive (HTTP ${resp.code})")
+                }
+                val stream = resp.body?.byteStream()
+                    ?: throw IOException("Empty response body for repository archive")
+                return extractZipStream(stream, onStatus)
+            }
+        }
+        throw IOException("Failed to download repository archive (HTTP $lastCode)")
+    }
+
+    private fun extractZipStream(
+        stream: java.io.InputStream,
+        onStatus: (String) -> Unit,
+    ): Pair<List<RawZipNfc>, Int> {
         val results = mutableListOf<RawZipNfc>()
         val seenUids = mutableSetOf<String>()
         var skipped = 0
 
-        httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                throw IOException("Failed to download repository archive (HTTP ${resp.code})")
-            }
-            val stream = resp.body?.byteStream()
-                ?: throw IOException("Empty response body for repository archive")
-
-            ZipInputStream(BufferedInputStream(stream)).use { zis ->
+        ZipInputStream(BufferedInputStream(stream)).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
                     if (!entry.isDirectory && entry.name.endsWith(".nfc", ignoreCase = true)) {
@@ -202,15 +222,13 @@ class CatalogSyncManager(
                     zis.closeEntry()
                     entry = zis.nextEntry
                 }
-            }
         }
-
         return Pair(results, skipped)
     }
 
     companion object {
         const val DEFAULT_REPO = "nortakales/flipper-zero-tonies"
-        const val DEFAULT_BRANCH = "main"
+        const val DEFAULT_BRANCH = "master"
         const val DEFAULT_TONIES_JSON_URL =
             "https://raw.githubusercontent.com/toniebox-reverse-engineering/tonies-json/release/tonies.json"
     }
