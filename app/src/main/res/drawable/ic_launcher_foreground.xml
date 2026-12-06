@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Playful rounded cube + NFC wave motif -->
+    <path
+        android:fillColor="#FFFDF9"
+        android:pathData="M34,46 C34,42 37,39 41,39 L67,39 C71,39 74,42 74,46 L74,72 C74,76 71,79 67,79 L41,79 C37,79 34,76 34,72 Z" />
+    <!-- Little ears on top -->
+    <path
+        android:fillColor="#FFFDF9"
+        android:pathData="M39,37 L46,37 L45,30 C45,28 43,27 41,28 L39,30 Z" />
+    <path
+        android:fillColor="#FFFDF9"
+        android:pathData="M62,37 L69,37 L69,30 L67,28 C65,27 63,28 63,30 Z" />
+    <!-- Inner NFC signal arcs -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#E5484D"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:pathData="M47,54 A9,9 0 0,1 61,54" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#E5484D"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:pathData="M43,60 A15,15 0 0,1 65,60" />
+    <path
+        android:fillColor="#E5484D"
+        android:pathData="M54,65 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" />
+</vector>

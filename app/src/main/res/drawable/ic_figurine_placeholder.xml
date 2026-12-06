@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Soft figurine pedestal silhouette placeholder -->
+    <path
+        android:fillColor="#D9D3C7"
+        android:pathData="M24,78 C24,73 35,70 48,70 C61,70 72,73 72,78 C72,82 61,85 48,85 C35,85 24,82 24,78 Z" />
+    <path
+        android:fillColor="#C6BFB2"
+        android:pathData="M48,20 C55,20 60,25 60,32 C60,39 55,44 48,44 C41,44 36,39 36,32 C36,25 41,20 48,20 Z" />
+    <path
+        android:fillColor="#C6BFB2"
+        android:pathData="M34,74 L37,51 C38,47 42,45 48,45 C54,45 58,47 59,51 L62,74 Z" />
+</vector>
