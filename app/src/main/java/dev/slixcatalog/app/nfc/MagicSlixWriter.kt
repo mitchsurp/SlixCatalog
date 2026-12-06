@@ -29,10 +29,11 @@ sealed interface WriteOutcome {
  */
 object MagicSlixWriter {
 
-    private const val MAX_RETRIES = 3
+    private const val BLOCK_RETRIES = 5
+    private const val UID_RETRIES = 3
     private const val RETRY_DELAY_MS = 20L
     private const val UID_SETTLE_DELAY_MS = 50L
-    private const val BLOCK_STEP_DELAY_MS = 10L
+    private const val BLOCK_STEP_DELAY_MS = 20L
 
     fun writeTag(
         tag: Tag,
@@ -56,6 +57,7 @@ object MagicSlixWriter {
 
         // Android returns ISO15693 tag.id in LSB-first order; convert to MSB-first
         val currentUidMsb = HexCodec.reverseBytes(tag.id)
+        val zeroUid = ByteArray(8)
         record("Detected tag UID: ${HexCodec.bytesToSpacedHex(currentUidMsb)}")
         record("Target UID: ${nfcFile.uidHexSpaced} (${nfcFile.blockCount} blocks x ${nfcFile.blockSize}B)")
 
@@ -64,10 +66,21 @@ object MagicSlixWriter {
             nfcv.connect()
             when (mode) {
                 WriteHardwareMode.NORMAL -> {
+                    stage = "selecting"
+                    record("Selecting tag...")
+                    val selectFrame = Iso15693Frames.buildSelectCard(currentUidMsb)
+                    transceiveCheckedWithRetry(nfcv, selectFrame, UID_RETRIES, 10L, "SELECT")
+                    Thread.sleep(5L)
+
                     stage = "writing_blocks"
                     writeBlocksNormal(nfcv, nfcFile, ::record)
-                    stage = "writing_uid"
-                    writeMagicUid(nfcv, nfcFile.uidMsb, ::record)
+
+                    if (!nfcFile.uidMsb.contentEquals(zeroUid) && !nfcFile.uidMsb.contentEquals(currentUidMsb)) {
+                        stage = "writing_uid"
+                        writeMagicUid(nfcv, nfcFile.uidMsb, ::record)
+                    } else {
+                        record("Tag already has target UID; skipping UID step")
+                    }
                 }
 
                 WriteHardwareMode.SPECIAL -> {
@@ -89,7 +102,7 @@ object MagicSlixWriter {
                     stage = "writing_blocks"
                     writeBlocksSpecial(nfcv, factoryUidLsb, nfcFile, ::record)
 
-                    if (!nfcFile.uidMsb.contentEquals(factoryUidMsb)) {
+                    if (!nfcFile.uidMsb.contentEquals(zeroUid) && !nfcFile.uidMsb.contentEquals(factoryUidMsb)) {
                         stage = "writing_uid"
                         record("Writing target UID...")
                         writeMagicUid(nfcv, nfcFile.uidMsb, ::record)
@@ -159,7 +172,7 @@ object MagicSlixWriter {
             val offset = block * nfcFile.blockSize
             val blockData = nfcFile.data.copyOfRange(offset, offset + nfcFile.blockSize)
             val frame = Iso15693Frames.buildNormalWriteBlock(block, blockData)
-            transceiveCheckedWithRetry(nfcv, frame, "Write block $block")
+            transceiveCheckedWithRetry(nfcv, frame, BLOCK_RETRIES, RETRY_DELAY_MS, "Write block $block")
             log("Block %02d OK".format(block))
             Thread.sleep(BLOCK_STEP_DELAY_MS)
         }
@@ -180,13 +193,14 @@ object MagicSlixWriter {
                 val resp = nfcv.transceive(frame)
                 if (resp.isNotEmpty() && (resp[0].toInt() and 0x01) != 0) {
                     val code = if (resp.size > 1) resp[1].toInt() and 0xFF else -1
-                    throw IOException("Card returned ISO15693 error 0x${code.toString(16)} on block $block")
+                    throw CardErrorException("Card returned ISO15693 error 0x${code.toString(16)} on block $block")
                 }
                 log("Block %02d OK".format(block))
-            } catch (e: IOException) {
+            } catch (e: CardErrorException) {
+                throw e
+            } catch (_: IOException) {
                 // With Option flag (0x62), NXP/TAG-it cards perform a 2-phase response and
-                // frequently time out on Android NfcV even when the block write succeeded.
-                if (e is TagLostException) throw e
+                // Android NfcV commonly throws TagLostException/IOException during NVM programming.
                 log("Block %02d sent (option-flag timeout tolerated)".format(block))
             }
             Thread.sleep(25L)
@@ -198,15 +212,16 @@ object MagicSlixWriter {
         uidMsb: ByteArray,
         log: (String) -> Unit,
     ) {
-        val highFrame = Iso15693Frames.buildGen2UidHigh(uidMsb)
-        val lowFrame = Iso15693Frames.buildGen2UidLow(uidMsb)
+        val word40Frame = Iso15693Frames.buildGen2UidWord40(uidMsb)
+        val word41Frame = Iso15693Frames.buildGen2UidWord41(uidMsb)
 
-        log("Setting UID upper bytes (0x40)...")
-        transceiveMagicUidCommand(nfcv, highFrame, "UID high")
+        log("Setting UID word 0x40 -> ${HexCodec.bytesToSpacedHex(word40Frame)}")
+        transceiveMagicUidCommand(nfcv, word40Frame, "SET_UID_40")
         Thread.sleep(20L)
 
-        log("Setting UID lower bytes (0x41)...")
-        transceiveMagicUidCommand(nfcv, lowFrame, "UID low")
+        log("Setting UID word 0x41 -> ${HexCodec.bytesToSpacedHex(word41Frame)}")
+        transceiveMagicUidCommand(nfcv, word41Frame, "SET_UID_41")
+        Thread.sleep(20L)
         log("UID updated OK")
     }
 
@@ -216,7 +231,7 @@ object MagicSlixWriter {
         label: String,
     ) {
         var lastError: Throwable? = null
-        repeat(MAX_RETRIES) { attempt ->
+        repeat(UID_RETRIES) { attempt ->
             try {
                 val resp = nfcv.transceive(frame)
                 if (resp.isNotEmpty() && (resp[0].toInt() and 0x01) != 0) {
@@ -230,19 +245,21 @@ object MagicSlixWriter {
                 throw e
             } catch (t: Throwable) {
                 lastError = t
-                if (attempt + 1 < MAX_RETRIES) Thread.sleep(RETRY_DELAY_MS)
+                if (attempt + 1 < UID_RETRIES) Thread.sleep(10L)
             }
         }
-        throw MagicUidRejectedException("$label failed after $MAX_RETRIES attempts: ${lastError?.message}")
+        throw MagicUidRejectedException("$label failed after $UID_RETRIES attempts: ${lastError?.message}")
     }
 
     private fun transceiveCheckedWithRetry(
         nfcv: NfcV,
         frame: ByteArray,
+        retries: Int,
+        retryDelayMs: Long,
         opName: String,
     ): ByteArray {
         var lastError: Throwable? = null
-        repeat(MAX_RETRIES) { attempt ->
+        repeat(retries) { attempt ->
             try {
                 val resp = nfcv.transceive(frame)
                 if (resp.isEmpty()) throw IOException("Empty response for $opName")
@@ -256,11 +273,12 @@ object MagicSlixWriter {
                 throw e
             } catch (t: Throwable) {
                 lastError = t
-                if (attempt + 1 < MAX_RETRIES) Thread.sleep(RETRY_DELAY_MS)
+                if (attempt + 1 < retries) Thread.sleep(retryDelayMs)
             }
         }
-        throw IOException("$opName failed after $MAX_RETRIES retries: ${lastError?.message}", lastError)
+        throw IOException("$opName failed after $retries retries: ${lastError?.message}", lastError)
     }
 
     private class MagicUidRejectedException(message: String) : IOException(message)
+    private class CardErrorException(message: String) : IOException(message)
 }
