@@ -121,6 +121,7 @@ fun CatalogScreen(
                     TextNormalizer.normalize(item.displayTitle).contains(normQuery) ||
                         TextNormalizer.normalize(item.seriesLabel).contains(normQuery) ||
                         TextNormalizer.normalize(item.originalFileName).contains(normQuery) ||
+                        TextNormalizer.normalize(item.matchedMetadataTitle).contains(normQuery) ||
                         item.tracks.any { TextNormalizer.normalize(it).contains(normQuery) }
                 }
             }

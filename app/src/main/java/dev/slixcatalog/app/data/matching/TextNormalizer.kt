@@ -11,6 +11,7 @@ object TextNormalizer {
         "ß" to "ss",
         "’" to "'",
         "‘" to "'",
+        "`" to "'",
         "“" to "\"",
         "”" to "\"",
         "–" to "-",
@@ -20,6 +21,7 @@ object TextNormalizer {
 
     private val COMBINING_DIACRITICS = Regex("\\p{InCombiningDiacriticalMarks}+")
     private val NON_ALNUM = Regex("[^a-z0-9]+")
+    private val PARENTHETICAL = Regex("\\s*\\([^)]*\\)\\s*")
 
     fun normalize(input: String?): String {
         if (input.isNullOrBlank()) return ""
@@ -27,6 +29,8 @@ object TextNormalizer {
         for ((src, dst) in TRANSLITERATIONS) {
             text = text.replace(src, dst)
         }
+        // Strip apostrophes before splitting on punctuation so "Gracie's" == "Gracies", "Children's" == "Childrens"
+        text = text.replace("'", "")
         val decomposed = Normalizer.normalize(text, Normalizer.Form.NFKD)
         val ascii = COMBINING_DIACRITICS.replace(decomposed, "")
         return NON_ALNUM.replace(ascii, " ").trim()
@@ -38,9 +42,12 @@ object TextNormalizer {
         return norm.split(' ').filter { it.isNotEmpty() }.toSet()
     }
 
+    fun stripParenthetical(input: String): String {
+        return PARENTHETICAL.replace(input, " ").replace(Regex("\\s+"), " ").trim()
+    }
+
     /**
-     * Produces a user-friendly initial search query from a raw `.nfc` filename
-     * (strips extension, underscores, common noise words).
+     * Produces a user-friendly display title / search query from a raw `.nfc` filename.
      */
     fun cleanFilenameForQuery(fileName: String): String {
         return fileName

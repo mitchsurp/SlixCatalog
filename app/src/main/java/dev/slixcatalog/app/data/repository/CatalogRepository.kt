@@ -426,9 +426,12 @@ class CatalogRepository(
         val tracks = resolvedMeta?.let { parseTracks(it.tracksJson) } ?: emptyList()
 
         val fallbackTitle = TextNormalizer.cleanFilenameForQuery(entity.fileName)
-        val displayTitle = override?.customTitle
-            ?: resolvedMeta?.let { it.episodes.ifBlank { it.title.ifBlank { it.series } } }
-            ?: fallbackTitle
+        // Catalog repo filenames are already curated per-figurine names (e.g., Bingo, Muffin,
+        // Arise and Shine), so matching to a pack/multipack image must never overwrite the title.
+        val displayTitle = override?.customTitle ?: fallbackTitle
+        val matchedMetaTitle = resolvedMeta?.title?.ifBlank {
+            resolvedMeta.episodes.ifBlank { resolvedMeta.series }
+        }
 
         val localImage = override?.customImageFileName
             ?.let { File(customImagesDir, it) }
@@ -451,6 +454,7 @@ class CatalogRepository(
             isMatched = resolvedMeta != null || override?.customTitle != null,
             isManualMatch = override != null,
             matchedModel = resolvedMeta?.model,
+            matchedMetadataTitle = matchedMetaTitle,
             isFavorite = activity?.isFavorite == true,
             lastWrittenAt = activity?.lastWrittenAt ?: 0L,
             writeCount = activity?.writeCount ?: 0,
@@ -477,9 +481,22 @@ class CatalogRepository(
         val tracks = resolvedMeta?.let { parseTracks(it.tracksJson) } ?: emptyList()
 
         val fallbackTitle = TextNormalizer.cleanFilenameForQuery(entity.originalFileName)
+        // For custom files, only adopt tonies.json's title when matched to an individual figurine;
+        // if matched to a pack/multipack (e.g. "4 Pack"), keep the file's own name instead.
+        val isPackMatch = resolvedMeta != null && TonieMatcher.isPackMetadata(
+            title = resolvedMeta.title,
+            series = resolvedMeta.series,
+            episodes = resolvedMeta.episodes,
+        )
         val displayTitle = override?.customTitle
-            ?: resolvedMeta?.let { it.episodes.ifBlank { it.title.ifBlank { it.series } } }
-            ?: fallbackTitle
+            ?: if (resolvedMeta != null && !isPackMatch) {
+                resolvedMeta.episodes.ifBlank { resolvedMeta.title.ifBlank { resolvedMeta.series } }
+            } else {
+                fallbackTitle
+            }
+        val matchedMetaTitle = resolvedMeta?.title?.ifBlank {
+            resolvedMeta.episodes.ifBlank { resolvedMeta.series }
+        }
 
         val localImage = override?.customImageFileName
             ?.let { File(customImagesDir, it) }
@@ -502,6 +519,7 @@ class CatalogRepository(
             isMatched = resolvedMeta != null || override?.customTitle != null,
             isManualMatch = override != null,
             matchedModel = resolvedMeta?.model,
+            matchedMetadataTitle = matchedMetaTitle,
             isFavorite = activity?.isFavorite == true,
             lastWrittenAt = activity?.lastWrittenAt ?: 0L,
             writeCount = activity?.writeCount ?: 0,

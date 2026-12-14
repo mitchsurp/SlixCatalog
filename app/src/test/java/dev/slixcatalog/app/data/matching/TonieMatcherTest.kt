@@ -28,13 +28,58 @@ class TonieMatcherTest {
             picUrl = "https://example.com/blaubaer.png",
         ),
         MetadataRecord(
-            model = "100003",
-            language = "en-us",
-            title = "Bluey - Bluey",
+            model = "10001644",
+            language = "en-gb",
+            title = "Bluey - Bluey Tonie",
             series = "Bluey",
-            episodes = "Bluey",
+            episodes = "Bluey Tonie",
             tracks = listOf("Keepy Uppy", "Magic Xylophone"),
             picUrl = "https://example.com/bluey.png",
+        ),
+        MetadataRecord(
+            model = "11004170",
+            language = "en-gb",
+            title = "Bluey - Multipack - Bluey, Bingo, Muffin",
+            series = "Bluey",
+            episodes = "Multipack - Bluey, Bingo, Muffin",
+            tracks = listOf("Keepy Uppy", "Grannies"),
+            picUrl = "https://example.com/bluey_multipack.png",
+        ),
+        MetadataRecord(
+            model = "11002622",
+            language = "en-us",
+            title = "Amelia Bedelia & Friends Book Tonies - 4 Pack",
+            series = "Amelia Bedelia & Friends Book Tonies",
+            episodes = "4 Pack",
+            tracks = listOf("Arise and Shine"),
+            picUrl = "https://example.com/amelia_4pack.png",
+        ),
+        MetadataRecord(
+            model = "11001766",
+            language = "en-us",
+            title = "Crayola Art Adventures Pocket Tonies - 4 Pack",
+            series = "Crayola Art Adventures Pocket Tonies",
+            episodes = "4 Pack",
+            tracks = emptyList(),
+            picUrl = "https://example.com/crayola_4pack.png",
+        ),
+        MetadataRecord(
+            model = "10009999",
+            language = "en-us",
+            title = "Nap Time - Nature Sounds",
+            series = "Nap Time",
+            episodes = "Nature Sounds",
+            tracks = emptyList(),
+            picUrl = "https://example.com/naptime.png",
+        ),
+        MetadataRecord(
+            model = "10008888",
+            language = "en-us",
+            title = "Gracie's Corner - Gracie's Corner",
+            series = "Gracie's Corner",
+            episodes = "Gracie's Corner",
+            tracks = emptyList(),
+            picUrl = "https://example.com/gracie.png",
         ),
     )
 
@@ -65,10 +110,53 @@ class TonieMatcherTest {
     }
 
     @Test
+    fun blueyPrefersSingleFigurineWhileBingoAndMuffinMatchMultipack() {
+        val index = TonieMatcher.buildIndex(sampleMetadata)
+
+        val bluey = index.autoMatch("English", "Bluey", "Bluey.nfc")
+        val bingo = index.autoMatch("English", "Bluey", "Bingo.nfc")
+        val muffin = index.autoMatch("English", "Bluey", "Muffin.nfc")
+
+        assertEquals("10001644", bluey?.record?.model)
+        assertEquals("11004170", bingo?.record?.model)
+        assertEquals("11004170", muffin?.record?.model)
+    }
+
+    @Test
+    fun ameliaBedeliaFallsBackTo4PackArtwork() {
+        val index = TonieMatcher.buildIndex(sampleMetadata)
+        val result = index.autoMatch("English", "Amelia Bedelia and Friends", "Arise and Shine.nfc")
+
+        assertNotNull(result)
+        assertEquals("11002622", result!!.record.model)
+        assertTrue(result.isPackFallback)
+        assertTrue(TonieMatcher.isPackMetadata(result.record.title, result.record.series, result.record.episodes))
+    }
+
+    @Test
+    fun cleverToniesSoundsIsNotHijackedByUnrelatedSeriesAndFallsBackToCrayolaPack() {
+        val index = TonieMatcher.buildIndex(sampleMetadata)
+        val result = index.autoMatch("English", "Clever Tonies Set/Crayola Art Adventures", "Sounds.nfc")
+
+        assertNotNull(result)
+        assertEquals("11001766", result!!.record.model)
+        assertTrue(result.isPackFallback)
+    }
+
+    @Test
+    fun matchesApostropheFreeFilenamesLikeGraciesCorner() {
+        val index = TonieMatcher.buildIndex(sampleMetadata)
+        val result = index.autoMatch("English", "Gracies Corner", "Gracies Corner.nfc")
+
+        assertNotNull(result)
+        assertEquals("10008888", result!!.record.model)
+    }
+
+    @Test
     fun returnsNullInsteadOfWrongMatchWhenConfidenceLow() {
         val result = TonieMatcher.autoMatch(
             languageFolder = "English",
-            seriesPath = "Custom",
+            seriesPath = "Other",
             fileName = "mystery_unreleased_dump_04.nfc",
             metadata = sampleMetadata,
         )
@@ -85,6 +173,6 @@ class TonieMatcherTest {
         )
 
         assertTrue(results.isNotEmpty())
-        assertEquals("100003", results.first().record.model)
+        assertEquals("10001644", results.first().record.model)
     }
 }

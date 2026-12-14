@@ -26,6 +26,7 @@ data class FigurineItem(
     val isMatched: Boolean,
     val isManualMatch: Boolean,
     val matchedModel: String?,
+    val matchedMetadataTitle: String?,
     val isFavorite: Boolean,
     val lastWrittenAt: Long,
     val writeCount: Int,

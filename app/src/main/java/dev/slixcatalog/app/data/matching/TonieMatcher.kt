@@ -16,6 +16,7 @@ data class MetadataRecord(
 data class MatchCandidate(
     val record: MetadataRecord,
     val score: Double,
+    val isPackFallback: Boolean = false,
 )
 
 /**
@@ -34,8 +35,10 @@ data class PreparedMetadata(
     val titleTokens: Set<String>,
     val seriesTokens: Set<String>,
     val entryTokens: Set<String>,
+    val cleanPackTokens: Set<String>,
     val normTracks: List<String>,
     val hasPic: Boolean,
+    val isPackEntry: Boolean,
 )
 
 class MetadataIndex(
@@ -78,8 +81,11 @@ class MetadataIndex(
 
         val langPrefix = TonieMatcher.languagePrefixForFolder(languageFolder)
         val cleanFile = TextNormalizer.cleanFilenameForQuery(fileName)
+        val cleanFileNoParen = TextNormalizer.stripParenthetical(cleanFile)
         val normFile = TextNormalizer.normalize(cleanFile)
+        val normFileNoParen = TextNormalizer.normalize(cleanFileNoParen)
         val fileTokens = TextNormalizer.tokenize(cleanFile)
+        val fileTokensNoParen = TextNormalizer.tokenize(cleanFileNoParen).ifEmpty { fileTokens }
         if (normFile.isEmpty()) return null
 
         val folderSegments = (seriesPath ?: "")
@@ -93,14 +99,21 @@ class MetadataIndex(
                 TonieMatcher.aliasesForFolder(seg)?.let { addAll(it) }
             }
         }
-        val aliasTokenSets = expandedSeriesAliases.map { it to TextNormalizer.tokenize(it) }
-        val combinedTokens = fileTokens + folderSegments.flatMap { TextNormalizer.tokenize(it) }
+        val nonGenericAliases = expandedSeriesAliases
+            .filter { it != "other" && it != "general" }
+            .map { it to TextNormalizer.tokenize(it) }
 
-        // Candidate narrowing via exact map + inverted token index
+        val specificSegments = folderSegments.filter { it !in TonieMatcher.UMBRELLA_FOLDERS }
+        val combinedTokens = fileTokensNoParen + specificSegments.flatMap { TextNormalizer.tokenize(it) }
+
+        // Stage 1: Individual figurine match via exact map + inverted token index
         val candidateSet = LinkedHashSet<PreparedMetadata>()
         byPrimaryName[normFile]?.let { candidateSet.addAll(it) }
+        if (normFileNoParen != normFile) byPrimaryName[normFileNoParen]?.let { candidateSet.addAll(it) }
         byTitle[normFile]?.let { candidateSet.addAll(it) }
-        for (token in fileTokens) {
+        if (normFileNoParen != normFile) byTitle[normFileNoParen]?.let { candidateSet.addAll(it) }
+
+        for (token in fileTokens + fileTokensNoParen) {
             if (token.length >= 2) {
                 byToken[token]?.let { candidateSet.addAll(it) }
             }
@@ -112,29 +125,83 @@ class MetadataIndex(
                 }
             }
         }
-        if (candidateSet.isEmpty()) return null
 
-        val scopedCandidates = if (langPrefix != null) {
-            candidateSet.filter { it.langLower.startsWith(langPrefix) }.ifEmpty { candidateSet.toList() }
-        } else {
-            candidateSet.toList()
-        }
+        if (candidateSet.isNotEmpty()) {
+            val scopedCandidates = if (langPrefix != null) {
+                candidateSet.filter { it.langLower.startsWith(langPrefix) }.ifEmpty { candidateSet.toList() }
+            } else {
+                candidateSet.toList()
+            }
 
-        var best: MatchCandidate? = null
-        for (entry in scopedCandidates) {
-            val score = TonieMatcher.scorePreparedAutoMatch(
-                normFile = normFile,
-                fileTokens = fileTokens,
-                combinedTokens = combinedTokens,
-                aliasTokenSets = aliasTokenSets,
-                entry = entry,
-            )
-            if (best == null || score > best.score) {
-                best = MatchCandidate(entry.record, score)
+            var best: MatchCandidate? = null
+            for (entry in scopedCandidates) {
+                val score = TonieMatcher.scorePreparedAutoMatch(
+                    normFile = normFile,
+                    normFileNoParen = normFileNoParen,
+                    fileTokens = fileTokens,
+                    fileTokensNoParen = fileTokensNoParen,
+                    combinedTokens = combinedTokens,
+                    nonGenericAliases = nonGenericAliases,
+                    entry = entry,
+                )
+                if (best == null || score > best.score) {
+                    best = MatchCandidate(entry.record, score, isPackFallback = false)
+                }
+            }
+
+            if (best != null && best.score >= TonieMatcher.AUTO_MATCH_THRESHOLD) {
+                return best
             }
         }
 
-        return best?.takeIf { it.score >= TonieMatcher.AUTO_MATCH_THRESHOLD }
+        // Stage 2: Set / Multi-Pack folder fallback (e.g., Amelia Bedelia, Clever Tonies Set, Magic Tree House)
+        if (specificSegments.isEmpty()) return null
+
+        val qFullClean = TextNormalizer.tokenize(specificSegments.joinToString(" ")) - TonieMatcher.PACK_BOILERPLATE_WORDS
+        val qLeafClean = TextNormalizer.tokenize(specificSegments.last()) - TonieMatcher.PACK_BOILERPLATE_WORDS
+        if (qFullClean.isEmpty() && qLeafClean.isEmpty()) return null
+
+        val packCandidateSet = LinkedHashSet<PreparedMetadata>()
+        for (token in qFullClean + qLeafClean) {
+            if (token.length >= 2) {
+                byToken[token]?.let { packCandidateSet.addAll(it) }
+            }
+        }
+        if (packCandidateSet.isEmpty()) return null
+
+        val scopedPackCandidates = if (langPrefix != null) {
+            packCandidateSet.filter { it.hasPic && it.langLower.startsWith(langPrefix) }
+                .ifEmpty { packCandidateSet.filter { it.hasPic } }
+        } else {
+            packCandidateSet.filter { it.hasPic }
+        }
+
+        val fnClean = fileTokensNoParen - TonieMatcher.PACK_BOILERPLATE_WORDS
+        var bestPack: MatchCandidate? = null
+
+        for (entry in scopedPackCandidates) {
+            val entryClean = entry.cleanPackTokens
+            if (entryClean.isEmpty()) continue
+
+            val cFull = if (qFullClean.isNotEmpty()) TonieMatcher.containmentRatio(qFullClean, entryClean) else 0.0
+            val cLeaf = if (qLeafClean.isNotEmpty()) TonieMatcher.containmentRatio(qLeafClean, entryClean) else 0.0
+            val jFull = if (qFullClean.isNotEmpty()) TonieMatcher.jaccard(qFullClean, entryClean) else 0.0
+            val jLeaf = if (qLeafClean.isNotEmpty()) TonieMatcher.jaccard(qLeafClean, entryClean) else 0.0
+
+            var score = maxOf(jFull * 0.95, jLeaf * 0.90, cFull * 0.88, cLeaf * 0.82)
+            if (entry.isPackEntry) {
+                score += 0.15
+            }
+            if (fnClean.isNotEmpty()) {
+                score += TonieMatcher.containmentRatio(fnClean, entryClean) * 0.20
+            }
+
+            if (bestPack == null || score > bestPack.score) {
+                bestPack = MatchCandidate(entry.record, score, isPackFallback = true)
+            }
+        }
+
+        return bestPack?.takeIf { it.score >= TonieMatcher.PACK_FALLBACK_THRESHOLD }
     }
 
     fun searchCandidates(
@@ -193,6 +260,24 @@ class MetadataIndex(
 object TonieMatcher {
 
     const val AUTO_MATCH_THRESHOLD = 0.72
+    const val PACK_FALLBACK_THRESHOLD = 0.85
+
+    private val PACK_INDICATOR_WORDS = setOf(
+        "pack", "multipack", "set", "pocket", "coffret", "3er", "4er", "2er", "clever", "bundle",
+    )
+    private val PACK_NUMBER_REGEX = Regex("\\b[2-9]\\s*pack\\b")
+
+    internal val PACK_BOILERPLATE_WORDS = setOf(
+        "pocket", "tonies", "tonie", "book", "clever", "set", "pack",
+        "4", "3", "2", "1", "the", "and", "of", "original",
+    )
+
+    internal val UMBRELLA_FOLDERS = setOf(
+        "other", "general", "disney", "disney and pixar", "dreamworks", "marvel", "dc",
+        "paw patrol", "tonies originals", "favorite tales", "favorite childrens songs",
+        "book tonies", "clever tonies", "clever tonies set",
+        "my first tonies", "story time", "sleepy time", "sleepy friends",
+    )
 
     private val LANGUAGE_FOLDER_TO_PREFIX = mapOf(
         "english" to "en-",
@@ -208,8 +293,7 @@ object TonieMatcher {
     )
 
     /**
-     * Maps `flipper-zero-tonies` umbrella folder names to known `tonies.json` series names
-     * (mirrors groupings used by the repo's naming tool).
+     * Maps `flipper-zero-tonies` umbrella folder names to known `tonies.json` series names.
      */
     private val FOLDER_TO_SERIES_ALIASES: Map<String, Set<String>> = mapOf(
         "disney and pixar" to setOf(
@@ -217,11 +301,11 @@ object TonieMatcher {
             "inside out", "monsters inc", "ratatouille", "the incredibles", "toy story", "soul",
         ),
         "dreamworks" to setOf(
-            "dreamworks", "gabby s dollhouse", "gabbys dollhouse", "how to train your dragon",
+            "dreamworks", "gabbys dollhouse", "how to train your dragon",
             "kung fu panda", "shrek", "trolls", "madagascar", "drachenzaehmen leicht gemacht",
         ),
         "tonies originals" to setOf(
-            "tonies original", "favorite children s songs", "favorite childrens songs",
+            "tonies original", "favorite childrens songs",
             "nap time", "potty training", "sleepy friends",
         ),
         "sleepy time" to setOf(
@@ -231,6 +315,7 @@ object TonieMatcher {
         ),
         "dc" to setOf("dc", "batman", "wonder woman", "dc batwheels", "superman"),
         "marvel" to setOf("marvel", "spider man", "spidey", "avengers", "black panther"),
+        "clever tonies set" to setOf("clever tonies", "clever tonies set", "pocket tonies"),
         "die sendung mit der maus and dem elfanten" to setOf(
             "maus", "die sendung mit dem elefanten", "sendung mit der maus zum hoeren",
         ),
@@ -238,6 +323,13 @@ object TonieMatcher {
             "maus", "die sendung mit dem elefanten", "sendung mit der maus zum hoeren",
         ),
     )
+
+    fun isPackMetadata(title: String?, series: String?, episodes: String?): Boolean {
+        val normCombined = TextNormalizer.normalize("${series.orEmpty()} ${episodes.orEmpty()} ${title.orEmpty()}")
+        val tokens = TextNormalizer.tokenize(normCombined)
+        if (tokens.any { it in PACK_INDICATOR_WORDS }) return true
+        return PACK_NUMBER_REGEX.containsMatchIn(normCombined)
+    }
 
     internal fun aliasesForFolder(normalizedSegment: String): Set<String>? =
         FOLDER_TO_SERIES_ALIASES[normalizedSegment]
@@ -255,6 +347,10 @@ object TonieMatcher {
             val normTitle = TextNormalizer.normalize(entry.title)
             val primaryName = normEpisodes.ifEmpty { normSeries }
             val combinedSearch = "$normSeries $normEpisodes $normTitle".trim()
+            val entryTokens = TextNormalizer.tokenize(combinedSearch)
+            val isPack = entryTokens.any { it in PACK_INDICATOR_WORDS } ||
+                PACK_NUMBER_REGEX.containsMatchIn(normTitle)
+
             PreparedMetadata(
                 record = entry,
                 langLower = entry.language.lowercase(),
@@ -266,9 +362,11 @@ object TonieMatcher {
                 primaryTokens = TextNormalizer.tokenize(primaryName),
                 titleTokens = TextNormalizer.tokenize(normTitle),
                 seriesTokens = TextNormalizer.tokenize(normSeries),
-                entryTokens = TextNormalizer.tokenize(combinedSearch),
+                entryTokens = entryTokens,
+                cleanPackTokens = entryTokens - PACK_BOILERPLATE_WORDS,
                 normTracks = entry.tracks.map { TextNormalizer.normalize(it) },
                 hasPic = !entry.picUrl.isNullOrBlank(),
+                isPackEntry = isPack,
             )
         }
         return MetadataIndex(prepared)
@@ -290,35 +388,54 @@ object TonieMatcher {
 
     internal fun scorePreparedAutoMatch(
         normFile: String,
+        normFileNoParen: String,
         fileTokens: Set<String>,
+        fileTokensNoParen: Set<String>,
         combinedTokens: Set<String>,
-        aliasTokenSets: List<Pair<String, Set<String>>>,
+        nonGenericAliases: List<Pair<String, Set<String>>>,
         entry: PreparedMetadata,
     ): Double {
         var nameScore = when {
-            entry.primaryName == normFile -> 1.0
-            entry.normTitle == normFile -> 0.98
-            entry.normEpisodes.isNotEmpty() && "${entry.normSeries} ${entry.normEpisodes}" == normFile -> 0.99
+            entry.primaryName == normFile || (normFileNoParen.isNotEmpty() && entry.primaryName == normFileNoParen) -> 1.0
+            entry.normTitle == normFile || (normFileNoParen.isNotEmpty() && entry.normTitle == normFileNoParen) -> 0.98
+            entry.normEpisodes.isNotEmpty() && (
+                "${entry.normSeries} ${entry.normEpisodes}" == normFile ||
+                    "${entry.normSeries} ${entry.normEpisodes}" == normFileNoParen
+                ) -> 0.99
             else -> {
-                val jaccardPrimary = jaccard(fileTokens, entry.primaryTokens)
-                val jaccardTitle = jaccard(combinedTokens, entry.titleTokens)
-                val containment = containmentRatio(fileTokens, entry.titleTokens)
+                val jaccardPrimary = maxOf(
+                    jaccard(fileTokens, entry.primaryTokens),
+                    jaccard(fileTokensNoParen, entry.primaryTokens),
+                )
+                val jaccardTitle = maxOf(
+                    jaccard(combinedTokens, entry.titleTokens),
+                    jaccard(fileTokensNoParen, entry.titleTokens),
+                )
+                val containment = maxOf(
+                    containmentRatio(fileTokens, entry.titleTokens),
+                    containmentRatio(fileTokensNoParen, entry.titleTokens),
+                )
                 maxOf(jaccardPrimary * 0.92, jaccardTitle * 0.90, containment * 0.80)
             }
         }
 
-        if (aliasTokenSets.isNotEmpty() && entry.normSeries.isNotEmpty()) {
-            val seriesMatch = aliasTokenSets.any { (alias, aliasTokens) ->
+        if (nonGenericAliases.isNotEmpty() && entry.normSeries.isNotEmpty()) {
+            val seriesMatch = nonGenericAliases.any { (alias, aliasTokens) ->
                 alias == entry.normSeries ||
                     entry.normSeries.contains(alias) ||
                     alias.contains(entry.normSeries) ||
                     jaccard(aliasTokens, entry.seriesTokens) >= 0.6
             }
-            nameScore += if (seriesMatch) 0.14 else -0.10
+            nameScore += if (seriesMatch) 0.14 else -0.22
+        }
+
+        // Prefer individual figurine artwork over multipack artwork when both score similarly
+        if (entry.isPackEntry) {
+            nameScore -= 0.06
         }
 
         if (entry.hasPic) {
-            nameScore += 0.03
+            nameScore += 0.04
         }
 
         return nameScore.coerceIn(0.0, 1.15)

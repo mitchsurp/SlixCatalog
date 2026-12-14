@@ -152,7 +152,18 @@ fun DetailScreen(
                     text = item.seriesLabel,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
+                if (!item.matchedMetadataTitle.isNullOrBlank() &&
+                    !item.matchedMetadataTitle.equals(item.displayTitle, ignoreCase = true)
+                ) {
+                    Text(
+                        text = "Artwork: ${item.matchedMetadataTitle}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(top = 6.dp),
