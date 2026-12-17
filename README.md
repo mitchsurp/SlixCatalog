@@ -28,37 +28,6 @@ A lightweight, playful Android app for browsing, searching, matching, and writin
 
 ---
 
-## Building APKs with GitHub Actions
-
-This repo includes [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml):
-
-* **Every push / PR to `main`:** Runs unit tests (`gradle testDebugUnitTest`) and builds a downloadable `SlixCatalog-debug-apk` artifact.
-* **Tagged releases (`v1.0.0`, etc.) or Manual Workflow Dispatch:** Builds a Release APK and (for tags) attaches it directly to a GitHub Release.
-
-### Setting up consistent Release Signing (Recommended for In-Place Updates)
-
-Android requires APKs to be signed with the same keystore to update an existing installation without wiping your synced catalog, custom `.nfc` files, and manual matches.
-
-1. Generate a personal keystore once:
-   ```bash
-   keytool -genkeypair -v -keystore slixcatalog-release.jks \
-     -keyalg RSA -keysize 2048 -validity 10000 -alias slixcatalog
-   ```
-2. Base64-encode the keystore:
-   ```bash
-   base64 -i slixcatalog-release.jks | pbcopy
-   ```
-3. Add these four secrets under **GitHub Repo → Settings → Secrets and variables → Actions**:
-   * `KEYSTORE_BASE64` — the base64 string from step 2
-   * `KEYSTORE_PASSWORD` — your keystore password
-   * `KEY_ALIAS` — `slixcatalog`
-   * `KEY_PASSWORD` — your key password
-4. Push a tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) or trigger **Actions → Build & Release Android APK → Run workflow**.
-
-*(If secrets are not configured, the workflow still succeeds and falls back to debug signing.)*
-
----
-
 ## Credits & Inspiration
 
 * Inspired by [Julienbxl/SLI-Writer](https://github.com/Julienbxl/SLI-Writer) and its documentation of Magic ISO15693 / SLIX-L Normal & Special write sequences (including omitting Gen2 `0x47`, which bricks magic SLIX-L cards).
